@@ -386,6 +386,24 @@
     font-size:.85rem;
     margin-bottom:20px;
   }
+
+  /* Trends charts */
+  .trend-card{background:var(--bark);border:1px solid rgba(184,147,90,.25);border-radius:14px;padding:14px 14px 10px;margin-bottom:18px;position:relative;}
+  .trend-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:6px;}
+  .trend-title{font-size:.95rem;font-weight:600;}
+  .trend-sub{font-size:.74rem;opacity:.7;margin-top:2px;max-width:340px;line-height:1.35;}
+  .trend-toggles{display:flex;gap:6px;flex-wrap:wrap;}
+  .seg{display:inline-flex;border:1px solid rgba(184,147,90,.4);border-radius:16px;overflow:hidden;}
+  .seg button{font-family:'Jost',sans-serif;font-size:.72rem;background:transparent;color:var(--cream);border:0;padding:6px 11px;cursor:pointer;opacity:.7;}
+  .seg button.on{background:var(--gold);color:var(--charcoal);opacity:1;font-weight:600;}
+  .trend-total{font-size:1.5rem;font-weight:600;color:var(--gold-light);}
+  .trend-total span{font-size:.72rem;font-weight:400;opacity:.7;margin-left:6px;}
+  .trend-svg{width:100%;height:auto;display:block;touch-action:pan-y;}
+  .trend-tip{position:absolute;pointer-events:none;background:var(--charcoal);border:1px solid var(--gold);border-radius:8px;padding:6px 9px;font-size:.75rem;line-height:1.35;white-space:nowrap;display:none;z-index:5;}
+  .trend-card details{font-size:.74rem;margin-top:6px;}
+  .trend-card summary{cursor:pointer;opacity:.7;}
+  .trend-card table{border-collapse:collapse;margin-top:6px;width:100%;}
+  .trend-card td,.trend-card th{padding:3px 6px;text-align:left;border-bottom:1px solid rgba(184,147,90,.15);}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
@@ -461,6 +479,10 @@ function isSearchEngineReferrer(referrer){
 }
 
 const TABS = {
+  trends: {
+    label: 'Trends',
+    isTrends: true
+  },
   artists: {
     label: 'Artists',
     filter: e => e.utm_source === 'facebook_groups',
@@ -727,7 +749,7 @@ async function loadData(){
     );
 
     allEntries = entries;
-    if (TABS[activeTab].isCampaignsHub) { renderCampaignsHub(); } else { renderData(); }
+    if (TABS[activeTab].isTrends) { renderTrends(); } else if (TABS[activeTab].isCampaignsHub) { renderCampaignsHub(); } else { renderData(); }
     document.getElementById('lastUpdated').textContent = 'Last checked: ' + new Date().toLocaleString();
   } catch(e) {
     content.innerHTML = '<div class="error">Couldn\'t load the data right now: ' + e.message + '. Try again in a moment.</div>';
@@ -1201,6 +1223,160 @@ function escapeHtml(str){
   });
 }
 
+
+// ---------- Trends tab ----------
+let trendsBucket = 'weekly';
+const trendsType = {visits: 'line', bookings: 'bar'};
+
+function localDayKey(d){
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function bucketStart(d, bucket){
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (bucket === 'weekly') x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); // Monday
+  return x;
+}
+function buildTrendSeries(){
+  const classified = classifySessions();
+  const entries = allEntries.filter(e => e.session_id);
+  const sessions = buildSessions(entries);
+  // Probable real visits: drop the 0-second single-page hits that look automated,
+  // the unconfirmed "likely search" bucket, and known test sessions.
+  const visitTimes = [];
+  sessions.forEach(s => {
+    if (UPGRADE_TEST_SESSIONS.has(s.id)) return;
+    const c = classified[s.id];
+    if (c && c.type === 'search_likely') return;
+    const total = s.steps.reduce((n, st) => n + (st.duration || 0), 0);
+    if (s.pageCount <= 1 && total === 0) return;
+    visitTimes.push(new Date(s.firstSeen));
+  });
+  // Bookings: one per session that reached a "deposit-paid" step.
+  const paid = {};
+  entries.forEach(e => {
+    if ((e.page || '').indexOf('booking') !== -1 && /\/deposit-paid$/.test(e.page) && !paid[e.session_id]) paid[e.session_id] = new Date(e.ts);
+  });
+  return {visits: visitTimes, bookings: Object.values(paid)};
+}
+function bucketize(dates, bucket){
+  if (!dates.length) return [];
+  const counts = {};
+  dates.forEach(d => { const k = localDayKey(bucketStart(d, bucket)); counts[k] = (counts[k]||0) + 1; });
+  const first = bucketStart(new Date(Math.min(...dates)), bucket);
+  const last = bucketStart(new Date(), bucket);
+  const out = [];
+  for (let d = new Date(first); d <= last; d.setDate(d.getDate() + (bucket === 'weekly' ? 7 : 1))){
+    const k = localDayKey(d);
+    out.push({date: new Date(d), value: counts[k] || 0, partial: k === localDayKey(last)});
+  }
+  return out;
+}
+function niceMax(v){
+  if (v <= 4) return 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1,2,2.5,5,10]) if (m*mag >= v) return m*mag;
+  return v;
+}
+function trendLabel(d, bucket){
+  const t = d.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+  return bucket === 'weekly' ? 'Week of ' + t : d.toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+}
+function trendChartSvg(id, pts, type, bucket){
+  const W = 640, H = 230, L = 34, R = 10, T = 12, B = 28;
+  const iw = W - L - R, ih = H - T - B;
+  const max = niceMax(Math.max(...pts.map(p => p.value), 1));
+  const n = pts.length;
+  const x = i => L + (type === 'bar' ? (i + .5) * iw / n : (n === 1 ? iw/2 : i * iw / (n - 1)));
+  const y = v => T + ih - v / max * ih;
+  let g = '';
+  for (let i = 0; i <= 4; i++){
+    const v = max * i / 4, yy = y(v);
+    g += '<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'" stroke="rgba(245,240,232,.12)" stroke-width="1"/>';
+    g += '<text x="'+(L-6)+'" y="'+(yy+4)+'" text-anchor="end" font-size="11" fill="rgba(245,240,232,.65)">'+(Number.isInteger(v)?v:v.toFixed(1))+'</text>';
+  }
+  const every = Math.max(1, Math.ceil(n / 6));
+  pts.forEach((p, i) => {
+    if (i % every === 0 || i === n - 1){
+      if (i === n - 1 && i % every !== 0 && (n - 1 - (Math.floor((n-1)/every)*every)) < every/2 && n > 6) return;
+      g += '<text x="'+x(i)+'" y="'+(H-8)+'" text-anchor="'+(x(i) > W-R-22 ? 'end' : 'middle')+'" font-size="11" fill="rgba(245,240,232,.65)">'+p.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+'</text>';
+    }
+  });
+  let marks = '';
+  if (type === 'bar'){
+    const bw = Math.max(2, Math.min(36, iw / n * .7));
+    pts.forEach((p, i) => {
+      const h = Math.max(p.value ? 2 : 0, p.value / max * ih);
+      marks += '<path d="M'+(x(i)-bw/2)+' '+(T+ih)+'V'+(T+ih-h+Math.min(4,h))+'q0 -'+Math.min(4,h)+' '+Math.min(4,bw/2)+' -'+Math.min(4,h)+'h'+(bw-2*Math.min(4,bw/2))+'q'+Math.min(4,bw/2)+' 0 '+Math.min(4,bw/2)+' '+Math.min(4,h)+'V'+(T+ih)+'z" fill="#B8935A" opacity="'+(p.partial?.5:1)+'"/>';
+    });
+  } else {
+    const d = pts.map((p,i) => (i?'L':'M') + x(i).toFixed(1) + ' ' + y(p.value).toFixed(1)).join('');
+    marks += '<path d="'+d+'" fill="none" stroke="#D4B896" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    if (n <= 40) pts.forEach((p,i) => { marks += '<circle cx="'+x(i)+'" cy="'+y(p.value)+'" r="4" fill="#B8935A" stroke="#2C2016" stroke-width="2"/>'; });
+  }
+  const hit = '<rect x="'+L+'" y="'+T+'" width="'+iw+'" height="'+ih+'" fill="transparent" data-hit="'+id+'"/>';
+  return '<svg class="trend-svg" id="svg-'+id+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+id+' chart">'+g+marks+hit+'</svg>'
+    + '<div class="trend-tip" id="tip-'+id+'"></div>';
+}
+function wireTrendHover(id, pts, bucket, unit){
+  const svg = document.getElementById('svg-' + id), tip = document.getElementById('tip-' + id);
+  if (!svg) return;
+  const card = svg.parentElement;
+  const move = ev => {
+    const pt = ev.touches ? ev.touches[0] : ev;
+    const r = svg.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (pt.clientX - r.left) / r.width));
+    const vx = frac * 640, L = 34, iw = 640 - 34 - 10;
+    const type = trendsType[id];
+    const i = Math.min(pts.length - 1, Math.max(0, Math.round(type === 'bar' ? ((vx - L) / iw) * pts.length - .5 : ((vx - L) / iw) * (pts.length - 1))));
+    const p = pts[i];
+    tip.innerHTML = '<b>' + p.value + ' ' + unit + (p.value === 1 ? '' : 's') + '</b><br>' + trendLabel(p.date, bucket) + (p.partial ? ' (so far)' : '');
+    tip.style.display = 'block';
+    const cr = card.getBoundingClientRect();
+    let left = pt.clientX - cr.left + 12; if (left > cr.width - 150) left = pt.clientX - cr.left - 150;
+    tip.style.left = left + 'px';
+    tip.style.top = (r.top - cr.top + 10) + 'px';
+  };
+  svg.addEventListener('mousemove', move);
+  svg.addEventListener('touchstart', move, {passive:true});
+  svg.addEventListener('touchmove', move, {passive:true});
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+}
+function setTrendType(id, t){ trendsType[id] = t; renderTrends(); }
+function setTrendBucket(b){ trendsBucket = b; renderTrends(); }
+
+function renderTrends(){
+  const content = document.getElementById('content');
+  if (!allEntries.length){
+    content.innerHTML = '<div class="loading">Tap "Track Now" to load the latest data.</div>';
+    return;
+  }
+  const series = buildTrendSeries();
+  const defs = [
+    {id:'visits', title:'Probable site visits', unit:'visit', dates: series.visits,
+     sub:'Visits that look like a real person: bot-like 0-second single-page hits and the unconfirmed "likely search" group are left out.'},
+    {id:'bookings', title:'Bookings (deposits paid)', unit:'booking', dates: series.bookings,
+     sub:'Each booking is one visit that reached the paid-deposit step on the booking pages.'}
+  ];
+  const seg = (opts, cur, fn) => '<div class="seg">' + opts.map(o => '<button class="'+(o[0]===cur?'on':'')+'" onclick="'+fn(o[0])+'">'+o[1]+'</button>').join('') + '</div>';
+  let html = '<div style="display:flex;justify-content:flex-end;margin-bottom:10px;">'
+    + seg([['weekly','Weekly'],['daily','Daily']], trendsBucket, v => "setTrendBucket('"+v+"')") + '</div>';
+  const rendered = [];
+  defs.forEach(d => {
+    const pts = bucketize(d.dates, trendsBucket);
+    rendered.push({d, pts});
+    html += '<div class="trend-card"><div class="trend-head"><div><div class="trend-title">'+d.title+'</div><div class="trend-sub">'+d.sub+'</div></div>'
+      + '<div class="trend-toggles">' + seg([['line','Line'],['bar','Bar']], trendsType[d.id], v => "setTrendType('"+d.id+"','"+v+"')") + '</div></div>'
+      + '<div class="trend-total">'+d.dates.length+'<span>total since tracking began</span></div>';
+    if (!pts.length){ html += '<div class="empty-note">Nothing to chart yet.</div></div>'; return; }
+    html += trendChartSvg(d.id, pts, trendsType[d.id], trendsBucket);
+    html += '<details><summary>View as table</summary><table><tr><th>'+(trendsBucket==='weekly'?'Week of':'Day')+'</th><th>'+d.title+'</th></tr>'
+      + pts.slice().reverse().map(p => '<tr><td>'+p.date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+(p.partial?' (so far)':'')+'</td><td>'+p.value+'</td></tr>').join('')
+      + '</table></details></div>';
+  });
+  content.innerHTML = html;
+  rendered.forEach(r => { if (r.pts.length) wireTrendHover(r.d.id, r.pts, trendsBucket, r.d.unit); });
+}
+
 function renderAll(){
   buildTabbar();
 
@@ -1212,6 +1388,13 @@ function renderAll(){
     document.getElementById('artistFilterBar').style.display = 'none';
     document.getElementById('artistFilterBar').innerHTML = '';
     renderCampaignsHub();
+    return;
+  }
+
+  if (TABS[activeTab].isTrends){
+    ['subtabbar','runtabbar','artistFilterBar'].forEach(id => { const el = document.getElementById(id); el.style.display = 'none'; el.innerHTML = ''; });
+    document.getElementById('linkLib').innerHTML = '';
+    renderTrends();
     return;
   }
 
