@@ -478,6 +478,8 @@ function isSearchEngineReferrer(referrer){
   } catch(e){ return false; }
 }
 
+const HOLIDAY_PAGE = HOME + '/home-for-the-holidays';
+const HOLIDAY_CAMPAIGN = 'december_2026';
 const TABS = {
   trends: {
     label: 'Trends',
@@ -546,6 +548,14 @@ const TABS = {
         label: 'Booth (School Visits)',
         filter: e => e.utm_campaign === 'booth',
         links: [{label:'Booth QR destination', url: 'https://shawntyd.github.io/cio-bela-20-off-promo/booth/?src=booth'}]
+      }
+      ,{
+        key: 'december',
+        label: 'Home for the Holidays (Dec 2026)',
+        holidayReport: true,
+        grouped: true,
+        filter: e => isHolidayEntry(e),
+        links: holidayLinks()
       }
       // Future campaigns get added here as new entries in this list.
     ]
@@ -729,7 +739,16 @@ async function loadData(){
     // missing or unreachable, fall back to the live log alone rather than
     // failing the whole load.
     const liveText = await liveResp.text();
-    const archiveText = archiveResp.ok ? await archiveResp.text() : '';
+    let archiveText = archiveResp.ok ? await archiveResp.text() : '';
+    // The logger now rolls visits.log into archive/ before it gets too big.
+    try {
+      const dir = await fetch('https://api.github.com/repos/Shawntyd/cio-bela-20-off-promo/contents/archive?t=' + Date.now(), {cache:'no-store'});
+      if (dir.ok){
+        const files = (await dir.json()).filter(f => f.type === 'file' && /\.log$/.test(f.name));
+        const texts = await Promise.all(files.map(f => fetch(f.download_url, {cache:'no-store'}).then(r => r.ok ? r.text() : '').catch(() => '')));
+        archiveText += '\n' + texts.join('\n');
+      }
+    } catch(x) {}
 
     const seen = new Set();
     const parseLines = text => text.split('\n')
@@ -778,6 +797,13 @@ function stepLabel(e){
     book_tap: 'Tapped "Book My Next Visit"'
   };
   if (FS[e.event]) return FS[e.event];
+  const HS = {holiday_open:'Opened Home for the Holidays', holiday_exit:'Left the holiday page'};
+  if (HS[e.event]) return HS[e.event];
+  if (e.event === 'holiday_section_view') return 'Reached: ' + (HOLIDAY_SECTION_NAMES[e.section] || e.section || 'a section');
+  if (e.event === 'holiday_scroll') return 'Scrolled ' + (e.depth || '?') + '% down the page';
+  if (e.event === 'holiday_certificate_tap') return '🎁 Tapped Purchase certificate: ' + (e.promo || 'promo') + (e.artist ? ' (' + e.artist + ')' : '');
+  if (e.event === 'holiday_button_tap') return 'Tapped "' + (e.label || 'button') + '"';
+  if (e.event === 'holiday_certificate_paid') return '💳 Bought a certificate' + (e.promo ? ': ' + e.promo : '');
   if (e.event === 'upgrade_paid') return '💳 Paid the $40 upgrade';
   if (e.page === 'russian-upgrade/checkout') return 'Opened the $40 checkout';
   if (e.page === '/russian-manicure-upgrade') return 'Opened the Russian manicure upgrade page';
@@ -1545,6 +1571,8 @@ function renderCampaignsHub(){
   const camp = TABS.campaigns.campaignsList.find(c => c.key === campaignNav.campaignKey);
   buildLinkLibFor(camp);
 
+  if (camp.holidayReport){ renderHolidayReport(camp); return; }
+
   const filtered = allEntries.filter(camp.filter);
   const sessions = buildSessions(filtered);
   const runs = clusterSessionsByDate(sessions);
@@ -1592,6 +1620,117 @@ function renderCampaignsHub(){
     html += renderVisitorList(run.sessions, camp.key + '-date' + campaignNav.runIndex);
     content.innerHTML = html;
   }
+}
+
+
+// ══════════════════════════════════════════
+// HOME FOR THE HOLIDAYS (December 2026) — one-page report
+// ══════════════════════════════════════════
+function holidayUrl(source, medium, content, dest){
+  return (dest || HOLIDAY_PAGE) + '?utm_source=' + source + '&utm_medium=' + medium + '&utm_campaign=' + HOLIDAY_CAMPAIGN + (content ? '&utm_content=' + content : '');
+}
+function holidayLinks(){
+  const L = [];
+  const email = [
+    ['Cover image','cover'],['Lashes — Book button','lashes_book'],['Nails — Book button','nails_book'],
+    ['Waxing — fur image','waxing_image'],['Hair tile','hair_tile', HOME + '/hair-services'],
+    ['Permanent jewelry tile','jewelry_tile', HOME + '/permanent-jewelry'],['Packages — Book button','packages_book'],
+    ['Reserve your December (top)','reserve_top'],['Reserve your December (bottom)','reserve_bottom']
+  ];
+  email.forEach(([lab, c, dest]) => L.push({label: 'Email (Flodesk) — ' + lab, url: holidayUrl('email','flodesk',c,dest)}));
+  [['Instagram','instagram','social','bio_link'],['Instagram','instagram','social','story'],['TikTok','tiktok','social','bio_link'],
+   ['Facebook','facebook','social','fb_page'],['In-salon QR','qr_screens','offline','in_salon'],['Text message','sms','text','client_text']]
+    .forEach(([g, src, med, c]) => L.push({label: 'Social & Salon — ' + g + ' (' + c.replace('_',' ') + ')', url: holidayUrl(src, med, c)}));
+  ['Shawntavia','Londyn','Savannah','Mia','Zoey','Alexis','Genesis','Jasmine'].forEach(a =>
+    L.push({label: 'Artist share links — ' + a, url: holidayUrl('artist','share',a.toLowerCase())}));
+  return L;
+}
+function isHolidayEntry(e){
+  return e.page === '/home-for-the-holidays' || e.utm_campaign === HOLIDAY_CAMPAIGN || (e.event || '').indexOf('holiday_') === 0;
+}
+function holidaySourceLabel(e){
+  const s = (e.utm_source || '').toLowerCase();
+  if (s === 'email') return 'Email (Flodesk)';
+  if (s === 'artist') return 'Artist share: ' + capitalize(e.utm_content || 'unknown');
+  if (s === 'instagram' || s === 'ig') return 'Instagram';
+  if (s === 'tiktok') return 'TikTok';
+  if (s === 'facebook' || s === 'facebook_groups') return 'Facebook';
+  if (s === 'qr_screens' || s === 'station_qr') return 'In-salon QR';
+  if (s === 'sms') return 'Text message';
+  if (s) return capitalize(s);
+  const r = (e.referrer || '').toLowerCase();
+  if (!r) return 'Direct (typed / saved / app)';
+  if (isSearchEngineReferrer(r)) return 'Search engine';
+  if (r.indexOf('ciobelasalons.com') !== -1) return 'From another page on the site';
+  try { return 'Website: ' + new URL(r).hostname; } catch(x){ return 'Other'; }
+}
+function holidayCountBy(list, keyFn){
+  const m = {};
+  list.forEach(x => { const k = keyFn(x); if (k === null || k === undefined || k === '') return; m[k] = (m[k] || 0) + 1; });
+  return Object.entries(m).sort((a,b) => b[1] - a[1]);
+}
+function holidayTable(title, rows, colA, colB, total){
+  let h = '<div class="section-title">' + escapeHtml(title) + '</div>';
+  if (!rows.length) return h + '<div class="empty">Nothing yet.</div>';
+  h += '<div class="link-lib" style="padding:8px 14px;">';
+  rows.forEach(([k, n]) => {
+    const pct = total ? Math.round(n / total * 100) : null;
+    h += '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(184,147,90,.15);">'
+      + '<span>' + escapeHtml(String(k)) + '</span><span style="color:#D4B896;white-space:nowrap;">' + n + (pct !== null ? ' · ' + pct + '%' : '') + '</span></div>';
+  });
+  return h + '</div>';
+}
+const HOLIDAY_SECTION_NAMES = {how:'How it works', lashes:'Lashes', nails:'Nails', waxing:'Waxing', hair:'Hair', jewelry:'Permanent jewelry', pairings:'The Pairings', perk:"Collector's perk", stay:'Stay a while (cocoa bar)', fine:'Fine print'};
+function renderHolidayReport(camp){
+  const content = document.getElementById('content');
+  let html = '<button class="copy-btn" onclick="backToCampaignsList()">&larr; Campaigns</button>';
+  if (allEntries.length === 0){
+    content.innerHTML = html + '<div class="empty" style="margin-top:16px;">Tap "Track Now" above to load this campaign.</div>';
+    return;
+  }
+  const all = allEntries.filter(camp.filter);
+  // Page views come from the site-wide tracker; detailed events come from the page itself.
+  const views = all.filter(e => e.page === '/home-for-the-holidays' && (e.event || 'view') === 'view');
+  const opens = all.filter(e => e.event === 'holiday_open');
+  const landings = opens.length ? opens : views;
+  const visitors = new Set(landings.map(e => e.session_id)).size;
+  const taps = all.filter(e => e.event === 'holiday_certificate_tap');
+  const tapSessions = new Set(taps.map(e => e.session_id)).size;
+  const paid = all.filter(e => e.event === 'holiday_certificate_paid');
+  const exits = all.filter(e => e.event === 'holiday_exit' && e.duration_seconds !== '' && !isNaN(+e.duration_seconds));
+  const avgTime = exits.length ? Math.round(exits.reduce((t, e) => t + (+e.duration_seconds), 0) / exits.length) : null;
+  const emailClicks = all.filter(e => (e.utm_source || '') === 'email' && (e.event || 'view') === 'view');
+
+  html += '<div class="stat-grid" style="margin-top:16px;">';
+  html += statCard(visitors, 'Visitors');
+  html += statCard(landings.length, 'Page visits');
+  html += statCard(emailClicks.length, 'Email clicks');
+  html += statCard(taps.length, 'Certificate taps');
+  html += statCard(paid.length, 'Certificates sold');
+  html += statCard(avgTime === null ? '—' : formatDuration(avgTime), 'Avg time on page');
+  html += '</div>';
+
+  // Funnel
+  const reachedPromos = new Set(all.filter(e => e.event === 'holiday_section_view' && ['lashes','nails','waxing','hair','jewelry','pairings'].includes(e.section)).map(e => e.session_id)).size;
+  const paidSessions = new Set(paid.map(e => e.session_id)).size;
+  html += holidayTable('Funnel (people)', [
+    ['Opened the page', visitors], ['Scrolled to the promotions', reachedPromos],
+    ['Tapped "Purchase certificate"', tapSessions], ['Bought a certificate', paidSessions]
+  ], '', '', visitors);
+
+  html += holidayTable('Where visitors came from', holidayCountBy(landings, holidaySourceLabel), '', '', landings.length);
+  html += holidayTable('Email: which part of the email they clicked', holidayCountBy(emailClicks, e => (e.utm_content || 'untagged') + (e.page && e.page !== '/home-for-the-holidays' ? '  →  ' + e.page : '')), '', '', emailClicks.length);
+  html += holidayTable('Certificate taps by promotion', holidayCountBy(taps, e => (HOLIDAY_SECTION_NAMES[e.section] || e.section || '') + ': ' + (e.promo || '(unnamed)') + (e.artist ? ' (' + e.artist + ')' : '')), '', '', taps.length);
+  html += holidayTable('Certificate taps by artist', holidayCountBy(taps, e => e.artist || (e.section === 'pairings' ? 'Pairings package' : 'Unknown')), '', '', taps.length);
+  html += holidayTable('How far down the page people got', [25,50,75,100].map(d => [d + '% of the page', new Set(all.filter(e => e.event === 'holiday_scroll' && +e.depth === d).map(e => e.session_id)).size]), '', '', visitors);
+  html += holidayTable('Sections people reached', holidayCountBy(all.filter(e => e.event === 'holiday_section_view'), e => HOLIDAY_SECTION_NAMES[e.section] || e.section), '', '', visitors);
+  html += holidayTable('Phone vs computer', holidayCountBy(opens, e => e.device === 'mobile' ? 'Phone' : (e.device ? 'Computer' : null)), '', '', opens.length);
+  html += holidayTable('Visits by day', holidayCountBy(landings, e => (e.ts || '').slice(0,10)).sort((a,b) => a[0] < b[0] ? 1 : -1), '', '', null);
+
+  const sessions = buildSessions(all);
+  html += '<div class="section-title">Visitor paths (' + sessions.length + ')</div>';
+  html += renderVisitorList(sessions, 'holiday');
+  content.innerHTML = html;
 }
 
 function openCampaign(key){
