@@ -1632,10 +1632,12 @@ function holidayUrl(source, medium, content, dest){
 function holidayLinks(){
   const L = [];
   const email = [
-    ['Cover image','cover'],['Lashes — Book button','lashes_book'],['Nails — Book button','nails_book'],
-    ['Waxing — fur image','waxing_image'],['Hair tile','hair_tile', HOME + '/hair-services'],
-    ['Permanent jewelry tile','jewelry_tile', HOME + '/permanent-jewelry'],['Packages — Book button','packages_book'],
-    ['Reserve your December (top)','reserve_top'],['Reserve your December (bottom)','reserve_bottom']
+    ['Reserve your December (top)','reserve_top'],
+    ['Contents row: Lashes','lashes_tile', LASHES],['Contents row: Nails','nails_tile', NAILS],
+    ['Contents row: Waxing','waxing_tile', HOME + '/wax-services'],['Contents row: Hair','hair_tile', HAIR],
+    ['Contents row: Jewelry','jewelry_tile', HOME + '/permanent-jewelry'],
+    ['Book Lashes button','lashes_book'],['Book Nails button','nails_book'],['Waxing fur image (Book Waxing)','waxing_book'],
+    ['Book Hair button','hair_book'],['Book Jewelry button','jewelry_book'],['Reserve your December (bottom)','reserve_bottom']
   ];
   email.forEach(([lab, c, dest]) => L.push({label: 'Email (Flodesk) — ' + lab, url: holidayUrl('email','flodesk',c,dest)}));
   [['Instagram','instagram','social','bio_link'],['Instagram','instagram','social','story'],['TikTok','tiktok','social','bio_link'],
@@ -1719,7 +1721,8 @@ function renderHolidayReport(camp){
   ], '', '', visitors);
 
   html += holidayTable('Where visitors came from', holidayCountBy(landings, holidaySourceLabel), '', '', landings.length);
-  html += holidayTable('Email: which part of the email they clicked', holidayCountBy(emailClicks, e => (e.utm_content || 'untagged') + (e.page && e.page !== '/home-for-the-holidays' ? '  →  ' + e.page : '')), '', '', emailClicks.length);
+  const EMAIL_PARTS = {reserve_top:'Reserve your December (top)', reserve_bottom:'Reserve your December (bottom)', lashes_tile:'Contents row: Lashes', nails_tile:'Contents row: Nails', waxing_tile:'Contents row: Waxing', hair_tile:'Contents row: Hair', jewelry_tile:'Contents row: Jewelry', lashes_book:'Book Lashes button', nails_book:'Book Nails button', waxing_book:'Waxing fur image', hair_book:'Book Hair button', jewelry_book:'Book Jewelry button'};
+  html += holidayTable('Email: which part of the email they clicked', holidayCountBy(emailClicks, e => EMAIL_PARTS[e.utm_content] || e.utm_content || 'untagged'), '', '', emailClicks.length);
   html += holidayTable('Certificate taps by promotion', holidayCountBy(taps, e => (HOLIDAY_SECTION_NAMES[e.section] || e.section || '') + ': ' + (e.promo || '(unnamed)') + (e.artist ? ' (' + e.artist + ')' : '')), '', '', taps.length);
   html += holidayTable('Certificate taps by artist', holidayCountBy(taps, e => e.artist || (e.section === 'pairings' ? 'Pairings package' : 'Unknown')), '', '', taps.length);
   html += holidayTable('How far down the page people got', [25,50,75,100].map(d => [d + '% of the page', new Set(all.filter(e => e.event === 'holiday_scroll' && +e.depth === d).map(e => e.session_id)).size]), '', '', visitors);
