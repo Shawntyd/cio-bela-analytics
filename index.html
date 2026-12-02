@@ -480,6 +480,7 @@ function isSearchEngineReferrer(referrer){
 
 const HOLIDAY_PAGE = HOME + '/home-for-the-holidays';
 const HOLIDAY_CAMPAIGN = 'december_2026';
+const HOLIDAY_START = new Date('2026-12-02T07:15:00-06:00'); // Holiday report counts from launch (Dec 2, 7:15 AM Central)
 const TABS = {
   trends: {
     label: 'Trends',
@@ -1651,6 +1652,7 @@ function holidayLinks(){
 }
 function isHolidayEntry(e){
   if (e.promo === 'Test Certificate') return false; // the two $2 test purchases on Dec 2
+  if (!e.ts || new Date(e.ts) < HOLIDAY_START) return false; // hide all testing before launch
   return e.page === '/home-for-the-holidays' || e.utm_campaign === HOLIDAY_CAMPAIGN || (e.event || '').indexOf('holiday_') === 0;
 }
 function holidaySourceLabel(e){
