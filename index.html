@@ -1650,6 +1650,7 @@ function holidayLinks(){
   return L;
 }
 function isHolidayEntry(e){
+  if (e.promo === 'Test Certificate') return false; // the two $2 test purchases on Dec 2
   return e.page === '/home-for-the-holidays' || e.utm_campaign === HOLIDAY_CAMPAIGN || (e.event || '').indexOf('holiday_') === 0;
 }
 function holidaySourceLabel(e){
