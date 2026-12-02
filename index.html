@@ -803,6 +803,8 @@ function stepLabel(e){
   if (e.event === 'holiday_scroll') return 'Scrolled ' + (e.depth || '?') + '% down the page';
   if (e.event === 'holiday_certificate_tap') return '🎁 Tapped Purchase certificate: ' + (e.promo || 'promo') + (e.artist ? ' (' + e.artist + ')' : '');
   if (e.event === 'holiday_button_tap') return 'Tapped "' + (e.label || 'button') + '"';
+  if (e.event === 'holiday_checkout_open') return '🛒 Opened checkout: ' + (e.promo || 'promo') + (e.artist ? ' (' + e.artist + ')' : '');
+  if (e.event === 'holiday_certificate_view') return '📜 Saw their certificate on screen' + (e.promo ? ': ' + e.promo : '');
   if (e.event === 'holiday_certificate_paid') return '💳 Bought a certificate' + (e.promo ? ': ' + e.promo : '');
   if (e.event === 'upgrade_paid') return '💳 Paid the $40 upgrade';
   if (e.page === 'russian-upgrade/checkout') return 'Opened the $40 checkout';
@@ -1699,6 +1701,8 @@ function renderHolidayReport(camp){
   const taps = all.filter(e => e.event === 'holiday_certificate_tap');
   const tapSessions = new Set(taps.map(e => e.session_id)).size;
   const paid = all.filter(e => e.event === 'holiday_certificate_paid');
+  const checkouts = all.filter(e => e.event === 'holiday_checkout_open');
+  const certViews = all.filter(e => e.event === 'holiday_certificate_view');
   const exits = all.filter(e => e.event === 'holiday_exit' && e.duration_seconds !== '' && !isNaN(+e.duration_seconds));
   const avgTime = exits.length ? Math.round(exits.reduce((t, e) => t + (+e.duration_seconds), 0) / exits.length) : null;
   const emailClicks = all.filter(e => (e.utm_source || '') === 'email' && (e.event || 'view') === 'view');
@@ -1708,6 +1712,7 @@ function renderHolidayReport(camp){
   html += statCard(landings.length, 'Page visits');
   html += statCard(emailClicks.length, 'Email clicks');
   html += statCard(taps.length, 'Certificate taps');
+  html += statCard(checkouts.length, 'Checkouts opened');
   html += statCard(paid.length, 'Certificates sold');
   html += statCard(avgTime === null ? '—' : formatDuration(avgTime), 'Avg time on page');
   html += '</div>';
@@ -1717,13 +1722,17 @@ function renderHolidayReport(camp){
   const paidSessions = new Set(paid.map(e => e.session_id)).size;
   html += holidayTable('Funnel (people)', [
     ['Opened the page', visitors], ['Scrolled to the promotions', reachedPromos],
-    ['Tapped "Purchase certificate"', tapSessions], ['Bought a certificate', paidSessions]
+    ['Tapped "Purchase certificate"', tapSessions],
+    ['Opened checkout', new Set(checkouts.map(e => e.session_id)).size],
+    ['Bought a certificate', paidSessions],
+    ['Saw their certificate on screen', new Set(certViews.map(e => e.session_id)).size]
   ], '', '', visitors);
 
   html += holidayTable('Where visitors came from', holidayCountBy(landings, holidaySourceLabel), '', '', landings.length);
   const EMAIL_PARTS = {reserve_top:'Reserve your December (top)', reserve_bottom:'Reserve your December (bottom)', lashes_tile:'Contents row: Lashes', nails_tile:'Contents row: Nails', waxing_tile:'Contents row: Waxing', hair_tile:'Contents row: Hair', jewelry_tile:'Contents row: Jewelry', lashes_book:'Book Lashes button', nails_book:'Book Nails button', waxing_book:'Waxing fur image', hair_book:'Book Hair button', jewelry_book:'Book Jewelry button'};
   html += holidayTable('Email: which part of the email they clicked', holidayCountBy(emailClicks, e => EMAIL_PARTS[e.utm_content] || e.utm_content || 'untagged'), '', '', emailClicks.length);
   html += holidayTable('Certificate taps by promotion', holidayCountBy(taps, e => (HOLIDAY_SECTION_NAMES[e.section] || e.section || '') + ': ' + (e.promo || '(unnamed)') + (e.artist ? ' (' + e.artist + ')' : '')), '', '', taps.length);
+  html += holidayTable('Checkouts opened by promotion', holidayCountBy(checkouts, e => (e.promo || '(unnamed)') + (e.artist ? ' (' + e.artist + ')' : '')), '', '', checkouts.length);
   html += holidayTable('Certificate taps by artist', holidayCountBy(taps, e => e.artist || (e.section === 'pairings' ? 'Pairings package' : 'Unknown')), '', '', taps.length);
   html += holidayTable('How far down the page people got', [25,50,75,100].map(d => [d + '% of the page', new Set(all.filter(e => e.event === 'holiday_scroll' && +e.depth === d).map(e => e.session_id)).size]), '', '', visitors);
   html += holidayTable('Sections people reached', holidayCountBy(all.filter(e => e.event === 'holiday_section_view'), e => HOLIDAY_SECTION_NAMES[e.section] || e.section), '', '', visitors);
