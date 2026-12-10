@@ -1728,8 +1728,34 @@ function renderHolidayReport(camp){
   html += statCard(taps.length, 'Certificate taps');
   html += statCard(checkouts.length, 'Checkouts opened');
   html += statCard(paid.length, 'Certificates sold');
+  const money = v => '$' + v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const amt = e => parseFloat(String(e.amount || '').replace(/[^0-9.]/g, '')) || 0;
+  const revenue = paid.reduce((t, e) => t + amt(e), 0);
+  html += statCard(money(revenue), 'Certificate sales');
   html += statCard(avgTime === null ? '—' : formatDuration(avgTime), 'Avg time on page');
   html += '</div>';
+
+  // Certificates sold, by artist and one by one
+  html += '<div class="section-title">Certificates sold by artist</div>';
+  if (!paid.length) html += '<div class="empty">Nothing yet.</div>';
+  else {
+    const byArtist = {};
+    paid.forEach(e => { const a = e.artist || 'Unknown'; byArtist[a] = byArtist[a] || {n: 0, total: 0}; byArtist[a].n++; byArtist[a].total += amt(e); });
+    html += '<div class="link-lib" style="padding:8px 14px;">';
+    Object.entries(byArtist).sort((x, y) => y[1].total - x[1].total).forEach(([a, v]) => {
+      html += '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(184,147,90,.15);">'
+        + '<span>' + escapeHtml(a) + '</span><span style="color:#D4B896;white-space:nowrap;">' + v.n + (v.n === 1 ? ' certificate' : ' certificates') + ' · ' + money(v.total) + '</span></div>';
+    });
+    html += '</div>';
+    html += '<div class="section-title">Every certificate sold</div><div class="link-lib" style="padding:8px 14px;">';
+    paid.slice().sort((x, y) => (x.ts < y.ts ? 1 : -1)).forEach(e => {
+      const d = new Date(e.ts).toLocaleString('en-US', {timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+      html += '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(184,147,90,.15);">'
+        + '<span>' + escapeHtml(e.promo || 'Certificate') + ' <span style="opacity:.65">with ' + escapeHtml(e.artist || 'Unknown') + ' · ' + escapeHtml(d) + '</span></span>'
+        + '<span style="color:#D4B896;white-space:nowrap;">' + money(amt(e)) + '</span></div>';
+    });
+    html += '</div>';
+  }
 
   // Funnel
   const reachedPromos = new Set(all.filter(e => e.event === 'holiday_section_view' && ['lashes','nails','waxing','hair','jewelry','pairings'].includes(e.section)).map(e => e.session_id)).size;
