@@ -1650,8 +1650,19 @@ function holidayLinks(){
     L.push({label: 'Artist share links — ' + a, url: holidayUrl('artist','share',a.toLowerCase())}));
   return L;
 }
+// Sessions that were testing (test links or the $2 Test Certificate) are hidden from the holiday report entirely
+let _holTestSess = null, _holTestN = -1;
+function holidayTestSessions(){
+  if (typeof allEntries === 'undefined' || !allEntries) return new Set();
+  if (_holTestN !== allEntries.length) {
+    _holTestSess = new Set(allEntries.filter(x => x.utm_campaign === 'internal_test' || x.utm_source === 'test' || x.promo === 'Test Certificate').map(x => x.session_id).filter(Boolean));
+    _holTestN = allEntries.length;
+  }
+  return _holTestSess;
+}
 function isHolidayEntry(e){
-  if (e.promo === 'Test Certificate') return false; // the two $2 test purchases on Dec 2
+  if (e.promo === 'Test Certificate') return false; // $2 test purchases (Dec 2 and Dec 10)
+  if (e.session_id && holidayTestSessions().has(e.session_id)) return false; // everything else from a testing session
   if (!e.ts || new Date(e.ts) < HOLIDAY_START) return false; // hide all testing before launch
   return e.page === '/home-for-the-holidays' || e.utm_campaign === HOLIDAY_CAMPAIGN || (e.event || '').indexOf('holiday_') === 0;
 }
