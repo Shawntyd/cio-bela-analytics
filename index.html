@@ -1255,6 +1255,12 @@ function escapeHtml(str){
 
 // ---------- Trends tab ----------
 let trendsBucket = 'weekly';
+let trendsSource = 'combined'; // combined | organic | ads
+// A visit counts as an ad visit when it arrived on a paid-ad link (Meta boost/ads, Google Ads).
+function isAdEntry(e){
+  const m = (e.utm_medium || '').toLowerCase(), s = (e.utm_source || '').toLowerCase();
+  return m === 'paid' || m === 'cpc' || m === 'ppc' || s === 'meta' || s === 'google_ads';
+}
 const trendsType = {visits: 'line', bookings: 'bar'};
 
 function localDayKey(d){
@@ -1268,12 +1274,16 @@ function bucketStart(d, bucket){
 function buildTrendSeries(){
   const classified = classifySessions();
   const entries = allEntries.filter(e => e.session_id);
+  const adSessions = new Set(entries.filter(isAdEntry).map(e => e.session_id));
+  const testSessions = (typeof holidayTestSessions === 'function') ? holidayTestSessions() : new Set();
+  const keep = id => !testSessions.has(id) && (trendsSource === 'combined' || (trendsSource === 'ads' ? adSessions.has(id) : !adSessions.has(id)));
   const sessions = buildSessions(entries);
   // Probable real visits: drop the 0-second single-page hits that look automated,
   // the unconfirmed "likely search" bucket, and known test sessions.
   const visitTimes = [];
   sessions.forEach(s => {
     if (UPGRADE_TEST_SESSIONS.has(s.id)) return;
+    if (!keep(s.id)) return;
     const c = classified[s.id];
     if (c && c.type === 'search_likely') return;
     const total = s.steps.reduce((n, st) => n + (st.duration || 0), 0);
@@ -1283,6 +1293,7 @@ function buildTrendSeries(){
   // Bookings: one per session that reached a "deposit-paid" step.
   const paid = {};
   entries.forEach(e => {
+    if (!keep(e.session_id)) return;
     if ((e.page || '').indexOf('booking') !== -1 && /\/deposit-paid$/.test(e.page) && !paid[e.session_id]) paid[e.session_id] = new Date(e.ts);
   });
   return {visits: visitTimes, bookings: Object.values(paid)};
@@ -1372,6 +1383,7 @@ function wireTrendHover(id, pts, bucket, unit){
 }
 function setTrendType(id, t){ trendsType[id] = t; renderTrends(); }
 function setTrendBucket(b){ trendsBucket = b; renderTrends(); }
+function setTrendSource(v){ trendsSource = v; renderTrends(); }
 
 function renderTrends(){
   const content = document.getElementById('content');
@@ -1387,8 +1399,11 @@ function renderTrends(){
      sub:'Each booking is one visit that reached the paid-deposit step on the booking pages.'}
   ];
   const seg = (opts, cur, fn) => '<div class="seg">' + opts.map(o => '<button class="'+(o[0]===cur?'on':'')+'" onclick="'+fn(o[0])+'">'+o[1]+'</button>').join('') + '</div>';
-  let html = '<div style="display:flex;justify-content:flex-end;margin-bottom:10px;">'
-    + seg([['weekly','Weekly'],['daily','Daily']], trendsBucket, v => "setTrendBucket('"+v+"')") + '</div>';
+  const SRC_NOTE = {combined: 'Showing everyone: organic visitors and paid-ad clicks together.', organic: 'Showing organic only: clients, texts, email, social posts, search, QR codes and direct visits. Paid-ad clicks are left out.', ads: 'Showing paid-ad clicks only (Meta boosts/ads and Google Ads), counted by the tracked ad link they arrived on.'};
+  let html = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:6px;">'
+    + seg([['combined','Combined'],['organic','Organic'],['ads','Ads']], trendsSource, v => "setTrendSource('"+v+"')")
+    + seg([['weekly','Weekly'],['daily','Daily']], trendsBucket, v => "setTrendBucket('"+v+"')") + '</div>'
+    + '<div class="trend-sub" style="margin-bottom:12px;">' + SRC_NOTE[trendsSource] + '</div>';
   const rendered = [];
   defs.forEach(d => {
     const pts = bucketize(d.dates, trendsBucket);
@@ -1669,6 +1684,7 @@ function isHolidayEntry(e){
 function holidaySourceLabel(e){
   const s = (e.utm_source || '').toLowerCase();
   if (s === 'email') return 'Email (Flodesk)';
+  if (s === 'meta') return new Date(e.ts) < new Date('2026-12-11T05:30:00-06:00') ? 'Meta ad (nationwide, Dec 6\u201311)' : 'Meta ad (local, 10 mi)';
   if (s === 'artist') return 'Artist share: ' + capitalize(e.utm_content || 'unknown');
   if (s === 'instagram' || s === 'ig') return 'Instagram';
   if (s === 'tiktok') return 'TikTok';
